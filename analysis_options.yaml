@@ -1,0 +1,39 @@
+# Static analysis configuration for NEXUS HRMS.
+#
+# Builds on the recommended Flutter lints with a curated set of higher-value
+# rules. Run `dart analyze` (or `flutter analyze`) to check, and `dart fix
+# --apply` + `dart format .` to auto-resolve and format.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    # Debug print() statements must never reach a commit.
+    avoid_print: error
+    # Fail the build on unhandled TODOs slipping past review is too noisy;
+    # keep these as info. (left at default)
+  exclude:
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "build/**"
+
+linter:
+  rules:
+    # Correctness / safety
+    avoid_print: true
+    unawaited_futures: true
+    use_build_context_synchronously: true
+    always_declare_return_types: true
+    # Consistency / readability
+    prefer_const_constructors: true
+    prefer_const_constructors_in_immutables: true
+    prefer_const_declarations: true
+    prefer_final_locals: true
+    prefer_final_in_for_each: true
+    use_super_parameters: true
+    directives_ordering: true
+    unnecessary_lambdas: true
+    avoid_redundant_argument_values: true
+    # Flutter-specific
+    sized_box_for_whitespace: true
+    avoid_unnecessary_containers: true
+    sort_child_properties_last: true

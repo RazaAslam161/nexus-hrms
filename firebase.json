@@ -1,0 +1,29 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "hrms-demo-app-99234",
+          "appId": "1:108807889247:android:1404a394b887862c5956ea",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "hrms-demo-app-99234",
+          "configurations": {
+            "android": "1:108807889247:android:1404a394b887862c5956ea",
+            "ios": "1:108807889247:ios:69daa1b7de37ffc15956ea",
+            "macos": "1:108807889247:ios:69daa1b7de37ffc15956ea",
+            "web": "1:108807889247:web:45fc78a4d8e3fbd15956ea",
+            "windows": "1:108807889247:web:2043dfaf4d31cf205956ea"
+          }
+        }
+      }
+    }
+  }
+}

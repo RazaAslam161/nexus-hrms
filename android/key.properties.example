@@ -1,0 +1,10 @@
+# TEMPLATE for release signing. Copy to `android/key.properties` (git-ignored)
+# and fill in your own keystore details. Create a keystore with:
+#   keytool -genkey -v -keystore upload-keystore.jks \
+#     -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+#
+# storeFile path is resolved relative to the android/app directory.
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=../upload-keystore.jks

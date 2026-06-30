@@ -1,0 +1,208 @@
+rules_version = '2';
+
+// NEXUS HRMS — Firestore security rules.
+//
+// Roles live on each user document (`users/{uid}.role`) and mirror the web app:
+// superAdmin · admin · manager · employee · recruiter. Privileged management is
+// performed by superAdmin/admin; managers can run the gig marketplace; every
+// signed-in user can read shared content and act on their own records.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isPrivileged() {
+      return isSignedIn() && userRole() in ['admin', 'superAdmin'];
+    }
+
+    // superAdmin/admin/manager — used for collaborative content like gigs.
+    function isManagerPlus() {
+      return isSignedIn() && userRole() in ['admin', 'superAdmin', 'manager'];
+    }
+
+    // superAdmin/admin/recruiter — used for the recruitment / ATS module.
+    function isRecruiterPlus() {
+      return isSignedIn() && userRole() in ['admin', 'superAdmin', 'recruiter'];
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Only the named fields changed in this write.
+    function onlyChanges(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // A signed-in user may only add or remove THEIR OWN uid from a single array
+    // field (likes / read-receipts / gig applications). Prevents one user from
+    // overwriting, clearing, or stuffing another user's entry into the array.
+    function togglesOwn(field) {
+      return onlyChanges([field])
+        && resource.data.get(field, []).toSet()
+             .difference(request.resource.data.get(field, []).toSet())
+             .hasOnly([request.auth.uid])
+        && request.resource.data.get(field, []).toSet()
+             .difference(resource.data.get(field, []).toSet())
+             .hasOnly([request.auth.uid]);
+    }
+
+    // ── Users ──
+    match /users/{userId} {
+      // User docs hold PII (email, phone, role, fcmToken, photo). Only the owner
+      // and manager+/admins may read them — not every signed-in employee.
+      allow read: if isOwner(userId) || isManagerPlus();
+      // A non-privileged user may only create their OWN doc, as a plain employee
+      // with no custom permissions — they cannot self-assign a privileged role.
+      // Admins/superAdmins (and the seeder, which runs as a superAdmin) may
+      // create any user doc.
+      allow create: if isPrivileged()
+        || (isOwner(userId)
+            && request.resource.data.role == 'employee'
+            && request.resource.data.isActive == true
+            && request.resource.data.permissions.size() == 0);
+      // A user may update their own profile but may NOT change their own role.
+      allow update: if isPrivileged()
+        || (isOwner(userId) && request.resource.data.role == resource.data.role);
+      allow delete: if isPrivileged();
+    }
+
+    // ── Attendance (doc id = uid_yyyy-MM-dd) ──
+    match /attendance/{docId} {
+      allow read: if isPrivileged()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+      // Owners may sign out (set checkOutTime) on their own record; admins
+      // retain full control.
+      allow update: if isPrivileged()
+        || (isSignedIn()
+            && resource.data.userId == request.auth.uid
+            && request.resource.data.userId == resource.data.userId);
+      allow delete: if isPrivileged();
+    }
+
+    // ── Leave requests ──
+    match /leaves/{docId} {
+      allow read: if isPrivileged()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      // New requests must be owned by the caller and start in 'pending' — a user
+      // cannot self-create an already-'approved' leave that skips the queue.
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isPrivileged(); // approve / reject
+      allow delete: if isPrivileged()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    // ── Payslips ──
+    match /payslips/{docId} {
+      allow read: if isPrivileged()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow write: if isPrivileged();
+    }
+
+    // ── Admin-managed shared content ──
+    match /departments/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isPrivileged();
+    }
+    match /notices/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isPrivileged();
+    }
+    match /holidays/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isPrivileged();
+    }
+
+    // ── Announcements (read-receipts editable by any signed-in reader) ──
+    match /announcements/{docId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isPrivileged();
+      // Readers may only add/remove their own uid to readBy; admins may edit.
+      allow update: if isPrivileged()
+        || (isSignedIn() && togglesOwn('readBy'));
+    }
+
+    // ── Internal gigs (managers post; anyone may register interest) ──
+    match /gigs/{docId} {
+      allow read: if isSignedIn();
+      // A manager posts a gig under their own ownerId; the seeder (superAdmin)
+      // may attribute seeded gigs to anyone.
+      allow create: if isPrivileged()
+        || (isManagerPlus()
+            && request.resource.data.ownerId == request.auth.uid);
+      allow delete: if isManagerPlus();
+      // Anyone may apply/withdraw by toggling their own uid in applicants;
+      // managers may edit the gig itself.
+      allow update: if isManagerPlus()
+        || (isSignedIn() && togglesOwn('applicants'));
+    }
+
+    // ── Notifications (users mark their own as read) ──
+    match /notifications/{docId} {
+      allow read: if isPrivileged()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isPrivileged();
+      allow update: if isPrivileged()
+        || (isSignedIn()
+            && resource.data.userId == request.auth.uid
+            && onlyChanges(['read']));
+      allow delete: if isPrivileged()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    // ── Pulse / recognition (shared feed; anyone may like) ──
+    match /pulse/{docId} {
+      allow read: if isSignedIn();
+      // A recognition must be attributed to its real author (no spoofing);
+      // the seeder (superAdmin) may attribute seeded posts.
+      allow create: if isPrivileged()
+        || (isSignedIn() && request.resource.data.fromId == request.auth.uid);
+      allow update: if isPrivileged()
+        || (isSignedIn() && resource.data.fromId == request.auth.uid)
+        || (isSignedIn() && togglesOwn('likedBy'));
+      allow delete: if isPrivileged()
+        || (isSignedIn() && resource.data.fromId == request.auth.uid);
+    }
+
+    // ── Projects (Kanban delivery board) ──
+    match /projects/{docId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isManagerPlus();
+      // Board/status changes are a manager+ action (employees have no UI for it);
+      // progress is constrained to a 0-100 integer so the board can't be skewed.
+      allow update: if isManagerPlus()
+        && (!('progress' in request.resource.data)
+            || (request.resource.data.progress is int
+                && request.resource.data.progress >= 0
+                && request.resource.data.progress <= 100));
+    }
+
+    // ── Performance reviews (confidential; manager+/admin only) ──
+    match /performance/{docId} {
+      allow read: if isManagerPlus();
+      allow write: if isManagerPlus();
+    }
+
+    // ── Recruitment: job openings ──
+    match /jobs/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isRecruiterPlus();
+    }
+
+    // ── Recruitment: ATS candidates ──
+    match /applicants/{docId} {
+      allow read: if isRecruiterPlus();
+      allow write: if isRecruiterPlus();
+    }
+  }
+}

@@ -1,0 +1,5 @@
+package com.hrms.advanced_hrms_mobile
+
+import io.flutter.embedding.android.FlutterActivity
+
+class MainActivity : FlutterActivity()
